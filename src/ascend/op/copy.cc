@@ -544,19 +544,31 @@ Stmt LowerDMACopy(const AscendCopyNode &op, const LowerArgs &T,
         (analyzer->CanProveEqual(plan_src_stride_bytes, plan_row_bytes) &&
          analyzer->CanProveEqual(plan_dst_stride_bytes, plan_row_bytes));
 
-    // The multi-burst form carries the UB row stride in the descriptor, and that
-    // field obeys the same 32-byte rule as the origin: once the caller asks for
-    // more than one burst, a UB row stride that is not a multiple of 32 faults
-    // the device at launch with 507035, whatever the row byte length is (3B rows
-    // on a 32B stride are exact, 130B rows on a 160B stride are exact). The rule
-    // is on the descriptor field, not on the region width, so a tight region that
-    // the planner collapses into a single burst is unaffected and must not be
-    // rejected. Both backends need it: codegen_pto.cc skips its row-stride check
-    // on purpose ("let PTOAS validate backend-specific MTE legality") and PTOAS
-    // does not - the pto build compiles cleanly and then faults the same way the
-    // AscendC build does. The padded GM->UB branch (do_pad) emits the same stride
-    // field and faults identically, so it is covered by the same check.
-    auto require_32b_ub_stride = [&](PrimExpr stride_bytes, const char *side) {
+    // The multi-burst form carries the UB row stride in the descriptor. Measured
+    // on the device, only a *gapped* stride is constrained: when the UB rows are
+    // not back-to-back (stride > row bytes) the stride must be a multiple of 32
+    // bytes or the launch faults with 507035 (3B rows on a 6B stride, 4B rows on
+    // an 8B stride and 130B rows on a 132B stride all fault, on both dma
+    // directions and on both backends - PTOAS compiles them and the device faults
+    // the same way). Rows that are back-to-back are accepted with any stride: the
+    // multi-buffer regression test emits nburst=4 with len=4 and stride=4 and runs
+    // green, and a tight region of any width collapses to a single burst. The rule
+    // is on the descriptor field, not on the region width, so a tight UB side is
+    // skipped, and so is a region that overruns its buffer row (origin + padded
+    // row > stride): that copy is out of bounds for an unrelated reason, the
+    // planner clamps it to the available bytes, and the IR-only alias test in
+    // test_access_footprints lowers exactly that geometry on purpose.
+    auto require_32b_ub_stride = [&](PrimExpr stride_bytes, PrimExpr row_bytes,
+                                     PrimExpr origin_bytes, int64_t pad_bytes,
+                                     const char *side) {
+      if (analyzer->CanProveEqual(stride_bytes, row_bytes)) {
+        return;
+      }
+      PrimExpr needed_bytes = analyzer->Simplify(
+          origin_bytes + row_bytes + make_const(row_bytes.dtype(), pad_bytes));
+      if (!analyzer->CanProve(needed_bytes <= stride_bytes)) {
+        return;
+      }
       PrimExpr remainder = analyzer->Simplify(
           FloorMod(stride_bytes, make_const(stride_bytes.dtype(), 32)));
       if (analyzer->CanProveEqual(remainder, make_const(remainder.dtype(), 0))) {
@@ -566,7 +578,8 @@ Stmt LowerDMACopy(const AscendCopyNode &op, const LowerArgs &T,
       ICHECK(remainder_value < 0)
           << "Ascend " << side
           << " UB row stride must be a multiple of 32 bytes when the copy is "
-             "issued as more than one burst, but the buffer row stride is "
+             "issued as more than one burst with a gap between rows, but the "
+             "buffer row stride is "
           << stride_bytes << " bytes, a byte remainder of " << remainder_value
           << " modulo 32. The align MTE intrinsics fault the device (507035) on "
              "a non-32B-multiple UB row stride in the multi-burst path. Widen "
@@ -574,10 +587,20 @@ Stmt LowerDMACopy(const AscendCopyNode &op, const LowerArgs &T,
              "row-by-row.";
     };
     if (!plan_single_row) {
-      if (dma_path == DMAPath::kGMToUB) {
-        require_32b_ub_stride(plan_dst_stride_bytes, "GM->UB destination");
+      bool ub_dst = dma_path == DMAPath::kGMToUB;
+      int ub_bits = ub_dst ? op.dst->dtype.bits() * op.dst->dtype.lanes()
+                           : op.src->dtype.bits() * op.src->dtype.lanes();
+      PrimExpr ub_origin_bytes = analyzer->Simplify(
+          AscendMTEBytesFromElements(ub_dst ? plan.dst_offset : plan.src_offset,
+                                     ub_bits));
+      int64_t pad_bytes =
+          do_pad ? ((right_pad_elems * elem_bits) + 7) / 8 : 0;
+      if (ub_dst) {
+        require_32b_ub_stride(plan_dst_stride_bytes, plan_row_bytes,
+                              ub_origin_bytes, pad_bytes, "GM->UB destination");
       } else {
-        require_32b_ub_stride(plan_src_stride_bytes, "UB->GM source");
+        require_32b_ub_stride(plan_src_stride_bytes, plan_row_bytes,
+                              ub_origin_bytes, pad_bytes, "UB->GM source");
       }
     }
 
