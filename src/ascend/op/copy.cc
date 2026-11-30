@@ -494,6 +494,44 @@ Stmt LowerDMACopy(const AscendCopyNode &op, const LowerArgs &T,
     }
     bool do_pad = right_pad_elems > 0;
 
+    // The align MTE intrinsics (asc_copy_gm2ub_align / asc_copy_ub2gm_align)
+    // require the UB side of the transfer to start at a 32-byte boundary. A
+    // provably misaligned constant offset currently compiles and then faults the
+    // device with 507035 ("vector core execution is abnormal"), which is
+    // indistinguishable from a kernel bug at the call site. Reject it here, once,
+    // for both directions and both backends: codegen_pto.cc only validates the
+    // UB->GM source (ValidateUBCopyLayout_) and codegen_ascend.cc validates
+    // nothing. A symbolic offset is left to the backend, matching the PTO
+    // validator's handling of non-constant geometry.
+    auto require_32b_ub_origin = [&](PrimExpr offset_elems, int bits,
+                                     const char *side) {
+      PrimExpr byte_offset = analyzer->Simplify(
+          AscendMTEBytesFromElements(offset_elems, bits));
+      PrimExpr remainder = analyzer->Simplify(
+          FloorMod(byte_offset, make_const(byte_offset.dtype(), 32)));
+      if (analyzer->CanProveEqual(remainder, make_const(remainder.dtype(), 0))) {
+        return;
+      }
+      int64_t remainder_value = as_int_plan(remainder);
+      ICHECK(remainder_value < 0)
+          << "Ascend " << side
+          << " UB address must be 32-byte aligned, but the region starts "
+          << offset_elems << " elements into the buffer at " << bits
+          << " bits per element, a byte remainder of " << remainder_value
+          << " modulo 32. The align MTE intrinsics fault the device (507035) "
+             "on a misaligned UB row start; pad the buffer or shift the region "
+             "so its UB base is 32-byte aligned.";
+    };
+    if (dma_path == DMAPath::kGMToUB) {
+      require_32b_ub_origin(
+          plan.dst_offset, op.dst->dtype.bits() * op.dst->dtype.lanes(),
+          "GM->UB destination");
+    } else {
+      require_32b_ub_origin(
+          plan.src_offset, op.src->dtype.bits() * op.src->dtype.lanes(),
+          "UB->GM source");
+    }
+
     // Collapse into a single contiguous burst only when the region is truly
     // contiguous on both sides: one row, or each side's inter-row stride equals
     // the row byte length (consecutive rows back-to-back). A small row
