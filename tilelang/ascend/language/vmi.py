@@ -92,12 +92,13 @@ def alloc_var(dtype, *, size):
     return buffer
 
 
-def _normalize_lanes(lanes: int, *, context: str) -> int:
-    if isinstance(lanes, bool) or not isinstance(lanes, int):
-        raise TypeError(f"{context} expects lanes to be a positive Python int, got {type(lanes)}")
-    if lanes <= 0:
-        raise ValueError(f"{context} expects lanes to be positive, got {lanes!r}")
-    return lanes
+def _normalize_lanes(lanes: int | tirx.IntImm, *, context: str) -> int:
+    lane_count = _constant_int(lanes)
+    if lane_count is None or (isinstance(lanes, tirx.IntImm) and not _is_integer_scalar(lanes)):
+        raise TypeError(f"{context} expects lanes to be a positive compile-time integer, got {type(lanes)}")
+    if lane_count <= 0:
+        raise ValueError(f"{context} expects lanes to be positive, got {lane_count!r}")
+    return lane_count
 
 
 # Formal PTODSL VMI vreg/mask lane counts (see ptodsl VMI_LANE_COUNTS).
@@ -657,14 +658,14 @@ def require_vmi_scope(context: str = "T.vmi") -> None:
         raise RuntimeError(f"{context} operations require a `T.SimdVF()` scope")
 
 
-def vreg(lanes: int, dtype_like):
+def vreg(lanes: int | tirx.IntImm, dtype_like):
     """Return a logical VMI vector dtype descriptor."""
     lanes = _normalize_lanes(lanes, context="T.vmi.vreg(...)")
     elem = _scalar_dtype(dtype_like, context="T.vmi.vreg(...)")
     return _dtype(f"{elem}x{lanes}")
 
 
-def mask(lanes: int):
+def mask(lanes: int | tirx.IntImm):
     """Return a logical VMI predicate dtype descriptor."""
     lanes = _normalize_lanes(lanes, context="T.vmi.mask(...)")
     return _dtype(f"boolx{lanes}")
@@ -712,6 +713,7 @@ def vload(
     source_elem = _dtype(address.buffer.dtype)
     is_packed_fp4 = str(source_elem) == "float4_e2m1fn"
     if is_packed_fp4:
+        size = _normalize_lanes(size, context=context)
         if size % 2:
             raise ValueError("T.vmi.vload(...) requires an even FP4 lane count for packed FP4 storage")
         if group is not None or block_stride is not None:
@@ -1267,6 +1269,7 @@ def vscatter(value, destination, offsets, mask=None, *, pmode=None, loc=None, ip
 def create_mask(active_lanes, *, size, group=None, loc=None, ip=None):
     if size is None:
         raise TypeError("T.vmi.create_mask(...) requires size")
+    size = _normalize_lanes(size, context="T.vmi.create_mask(...)")
     if group is None:
         return _call_vmi("create_mask", mask(size), active_lanes, size=size, loc=loc, ip=ip)
     if isinstance(group, bool) or not isinstance(group, int):

@@ -331,6 +331,50 @@ def test_frontend_accepts_wide_and_tfloat_array_elements():
         assert str(mapping[key]) == _DATA_ARRAY
 
 
+@pytest.mark.parametrize("lanes", [64, tirx.IntImm("int32", 64), tirx.IntImm("int64", 64)], ids=["int", "int32-imm", "int64-imm"])
+@pytest.mark.pto
+def test_frontend_vmi_lane_counts_accept_integer_immediates(lanes):
+    import tilelang.ascend.language as T
+
+    assert str(T.vmi.vreg(lanes, "float32")) == "float32x64"
+    assert str(T.vmi.mask(lanes)) == "boolx64"
+
+    @T.prim_func
+    def main(A: T.Tensor((64,), "float32"), O: T.Tensor((64,), "float32")):
+        with T.Kernel(1):
+            work = T.alloc_shared((64,), "float32")
+            out = T.alloc_shared((64,), "float32")
+            T.copy(A, work)
+            with T.SimdVF():
+                slot = T.vmi.alloc_var("float32", size=lanes)
+                slot = T.vmi.vbrc(T.float32(1), size=lanes)
+                value = T.vmi.vload(work[0], size=lanes)
+                mask = T.vmi.create_mask(16, size=lanes, group=4)
+                T.vmi.vstore(T.vmi.vadd(slot, value, mask), out[0], mask)
+            T.copy(out, O)
+
+    (vf,) = [block for block in nodes(main.body, tirx.SBlock) if block.name_hint == "SIMD_VF"]
+    (slot,) = [buffer for buffer in vf.alloc_buffers if buffer.name == "slot"]
+    assert str(slot.dtype) == "float32x64"
+    calls = {call.op.name: call for call in nodes(main.body, tirx.Call) if isinstance(call.op, tvm.ir.Op)}
+    for name, dtype in [("vbrc", "float32x64"), ("vload", "float32x64"), ("create_mask", "boolx64")]:
+        call = calls[f"tl.vmi.{name}"]
+        assert str(call.dtype) == dtype
+        assert int(call.annotations["size"]) == 64
+
+
+@pytest.mark.pto
+def test_frontend_vmi_lane_counts_reject_invalid_values():
+    import tilelang.ascend.language as T
+
+    for lanes in (True, tirx.IntImm("bool", 1), tirx.Var("lanes", "int32")):
+        with pytest.raises(TypeError, match="expects lanes"):
+            T.vmi.mask(lanes)
+    for lanes in (0, tirx.IntImm("int32", 0), tirx.IntImm("int32", -1)):
+        with pytest.raises(ValueError, match="expects lanes to be positive"):
+            T.vmi.mask(lanes)
+
+
 @pytest.mark.parametrize("api", ["alloc_local", "alloc_var"])
 @pytest.mark.pto
 def test_frontend_vmi_allocations_require_simdvf_scope(api):
