@@ -411,7 +411,7 @@ def vld(addr, dist="NORM", *, post_inc=None):
     return tirx.call_intrin(vec_dtype, _Op("tl.simd.vld"), addr, dist)
 
 
-_VLD2_DISTS = ("DINTLV_B8", "DINTLV_B16", "DINTLV_B32")
+_VLD2_DIST_BITS = {"DINTLV_B8": 8, "DINTLV_B16": 16, "DINTLV_B32": 32}
 
 
 def vld2(addr, dist="DINTLV_B16", off=None):
@@ -422,25 +422,29 @@ def vld2(addr, dist="DINTLV_B16", off=None):
       - ``DINTLV_B16``: load 256xbf16/u16 -> two 128-lane regs
       - ``DINTLV_B32``: load 128xf32/u32 -> two 64-lane regs
 
+    The distribution suffix must match the source buffer's element width.
     The access_ptr footprint is always 2x the single-vector width. This is an
     opaque memory load: the pair is bound once at this program point so the two
     ``pair_get`` calls from the unpack share a single load rather than issuing
     two independent loads.
     """
-    if isinstance(dist, str) and dist not in _VLD2_DISTS:
-        raise ValueError(f"vld2 only supports dist in {_VLD2_DISTS}, got {dist!r}")
-    if isinstance(addr, BufferLoad):
-        elem_dtype = str(addr.buffer.dtype)
-        lanes = _vreg_lanes(elem_dtype)
-        # Dual-dest deinterleave always consumes 2x vector width from UB.
-        extent = lanes * 2
-        addr = access_ptr(addr, "r", extent=extent)
-        vec_dtype = f"{elem_dtype}x{lanes}"
-    else:
-        # Pre-wrapped access_ptr: this path does not auto-double the footprint
-        # (same as vld). Callers must size extent to 2x vector width themselves.
-        inner_load = addr.args[0]
-        vec_dtype = _vec_dtype(inner_load.buffer.dtype)
+    if isinstance(dist, tirx.StringImm):
+        dist = dist.value
+    if not isinstance(dist, str) or dist not in _VLD2_DIST_BITS:
+        raise ValueError(f"vld2 only supports dist in {tuple(_VLD2_DIST_BITS)}, got {dist!r}")
+
+    direct_load = isinstance(addr, BufferLoad)
+    load = addr if direct_load else addr.args[0]
+    dtype = tvm.DataType(load.buffer.dtype)
+    if dtype.lanes != 1 or dtype.bits not in (8, 16, 32):
+        raise TypeError(f"vld2 requires 8/16/32-bit scalar buffer elements, got {dtype}")
+    if _VLD2_DIST_BITS[dist] != dtype.bits:
+        raise ValueError(f"vld2 distribution {dist} must match the {dtype.bits}-bit buffer element dtype {dtype}")
+    lanes = _vreg_lanes(dtype)
+    if direct_load:
+        # Explicit access_ptr callers supply their own two-vector footprint.
+        addr = access_ptr(addr, "r", extent=lanes * 2)
+    vec_dtype = f"{dtype}x{lanes}"
 
     args = [addr, dist]
     if off is not None:

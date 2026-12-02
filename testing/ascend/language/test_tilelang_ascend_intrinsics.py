@@ -268,10 +268,12 @@ def test_ascend_simd_vsstb_threads_pointer_state():
 
 
 @pytest.mark.parametrize("dtype,bits", [("bfloat16", 16), ("float32", 32), ("uint8", 8), ("float8_e4m3", 8)])
-def test_vld2_loads_once_and_exposes_both_vectors(dtype, bits):
+@pytest.mark.parametrize("prewrapped", [False, True], ids=["buffer-load", "access-ptr"])
+def test_vld2_loads_once_and_exposes_both_vectors(dtype, bits, prewrapped):
     lanes = 2048 // bits
     distribution = f"DINTLV_B{bits}"
     store_distribution = f"NORM_B{bits}"
+    dist = tirx.StringImm(distribution) if prewrapped else distribution
 
     @T.prim_func
     def kernel(A: T.Tensor((lanes * 2,), dtype), B: T.Tensor((lanes * 2,), dtype)):
@@ -281,7 +283,10 @@ def test_vld2_loads_once_and_exposes_both_vectors(dtype, bits):
             T.copy(A, src)
             with T.SimdVF():
                 mask = T.simd.pset(bits)
-                first, second = T.simd.vld2(src[0], dist=distribution)
+                if prewrapped:
+                    first, second = T.simd.vld2(T.access_ptr(src[0], "r", extent=lanes * 2), dist=dist)
+                else:
+                    first, second = T.simd.vld2(src[0], dist=dist)
                 T.simd.vsts(dst[0], first, mask, dist=store_distribution)
                 T.simd.vsts(dst[lanes], second, mask, dist=store_distribution)
             T.copy(dst, B)
@@ -363,6 +368,22 @@ def test_vld2_rejects_a_single_vector_distribution():
     src = tirx.decl_buffer((256,), "bfloat16", scope="shared.dyn")
     with pytest.raises(ValueError, match="DINTLV"):
         T.simd.vld2(src[0], dist="NORM_B16")
+
+
+@pytest.mark.parametrize("prewrapped", [False, True], ids=["buffer-load", "access-ptr"])
+@pytest.mark.parametrize("dtype", ["int64", "uint64", "float4_e2m1fn"])
+def test_vld2_rejects_unsupported_element_widths(dtype, prewrapped):
+    src = tirx.decl_buffer((1024,), dtype, scope="shared.dyn")
+    addr = T.access_ptr(src[0], "r", extent=1024) if prewrapped else src[0]
+    with IRBuilder(), T.sblock("root"), pytest.raises(TypeError, match="requires 8/16/32-bit scalar buffer elements"):
+        T.simd.vld2(addr, dist="DINTLV_B32")
+
+
+@pytest.mark.parametrize("dist", ["DINTLV_B16", tirx.StringImm("DINTLV_B8")], ids=["str", "string-imm"])
+def test_vld2_rejects_mismatched_distribution_width(dist):
+    src = tirx.decl_buffer((128,), "float32", scope="shared.dyn")
+    with IRBuilder(), T.sblock("root"), pytest.raises(ValueError, match="must match the 32-bit buffer element dtype float32"):
+        T.simd.vld2(src[0], dist=dist)
 
 
 def test_ascend_simd_vpack_u16_to_u8_codegen():
