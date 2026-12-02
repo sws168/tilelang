@@ -55,7 +55,7 @@ def dual_copy(
     dst: BufferLikeType,
     *,
     unit_flag_ctrl: int | tirx.PrimExpr | None = None,
-    l2_cache_ctrl: int | str = 0,
+    l2_cache_ctrl: int | str | None = None,
 ) -> tirx.PrimExpr | tirx.Stmt:
     """Copy a region using an M- or N-split across the two AIVs.
 
@@ -96,10 +96,10 @@ def dual_copy(
         dst: Destination region in UB, GM, or L1, according to the supported paths.
         unit_flag_ctrl: Unit flag control (0=manual sync, 3=pipelined with mad).
             ``None`` omits the annotation and lowers as 0.
-        l2_cache_ctrl (int | str): Ascend L2 cache control policy for the UB→GM
-            store path. Accepts an integer or case-insensitive string name
-            (e.g. ``"notalloc_clean"``). Defaults to 0 (``"normal_fv"``).
-            Ascend only; ignored on other backends.
+        l2_cache_ctrl (int | str | None): Ascend L2 cache control policy. Accepts
+            an integer or case-insensitive string name (e.g. ``"notalloc_pw"``
+            for UB→GM stores). ``None`` uses the same per-path default as
+            ``T.copy``, including policy 4 (``"notalloc_ci"``) for UB→GM stores.
 
     Raises:
         ValueError: If the split direction cannot be inferred from shapes.

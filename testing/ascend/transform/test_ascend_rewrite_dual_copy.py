@@ -2,9 +2,9 @@
 
 import pytest
 from tilelang import tvm
-from tilelang.ascend import transform
+from tilelang.ascend import language as T, transform
 from tvm import tirx
-from testing.ascend._ir import calls, nodes
+from testing.ascend._ir import calls, kernel, nodes
 
 
 def _copy(src_scope, dst_scope, src_shape, dst_shape, *, split=1, double=False):
@@ -58,6 +58,30 @@ def test_software_copy_splits_the_full_region(src_scope, dst_scope, src_shape, d
     tvm.ir.assert_structural_equal(full.args[axis + 2], extent)
     assert all(int(index) == 0 for dimension, index in enumerate(full.args[0].indices) if dimension != axis)
     assert not any(key in copy.annotations for key in ("double", "dual_dst_ctl", "unit_flag_ctrl"))
+
+
+@pytest.mark.parametrize(
+    ("store", "kwargs", "expected_policy"),
+    [
+        (True, {}, 4),
+        (True, {"l2_cache_ctrl": None}, 4),
+        (True, {"l2_cache_ctrl": "notalloc_pw"}, 5),
+        (False, {}, 0),
+    ],
+    ids=["store-default", "store-none", "store-explicit", "load-default"],
+)
+def test_software_dual_copy_uses_path_specific_l2_cache_default(store, kwargs, expected_policy):
+    gm = tirx.decl_buffer((128,), "float32", name="gm", scope="global")
+    ub = tirx.decl_buffer((64,), "float32", name="ub", scope="shared.dyn")
+    src, dst = (ub, gm) if store else (gm, ub)
+    body = _cthread(tirx.Evaluate(T.dual_copy(src, dst, **kwargs)))
+    mod = kernel(body, buffers=[ub], params=[gm])
+    with tvm.target.Target("ascend"):
+        after = transform.AscendLowerTileOp()(transform.RewriteDualCopy()(mod))
+
+    op, policy_index = ("tl.ascend_copy_ubuf_to_gm", 5) if store else ("tl.ascend_copy_gm_to_ubuf", 8)
+    (copy,) = calls(after, op)
+    assert int(copy.args[policy_index]) == expected_policy
 
 
 def test_automatic_copy_synthesizes_one_subcore_scope():
