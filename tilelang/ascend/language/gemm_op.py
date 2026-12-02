@@ -194,7 +194,8 @@ def gemm(
         A, B, C (BufferLikeType): Input A, input B and output C.
         transpose_A (bool): Whether to transpose A. Defaults to False.
         transpose_B (bool): Whether to transpose B. Defaults to False.
-        policy (GemmWarpPolicy): GEMM warp partition policy.
+        policy (GemmWarpPolicy): Accepted for API compatibility. Ascend Cube
+            GEMM uses a fixed 1-by-1 partition regardless of this value.
         clear_accum (bool): Whether to clear the accumulator.
         unit_flag_ctrl (int | tirx.PrimExpr, optional): Unit flag control for the
             instruction. ``None`` omits the annotation and lowers as 0.
