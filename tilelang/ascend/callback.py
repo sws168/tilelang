@@ -29,7 +29,7 @@ def register_ascend_postproc(func: Callable[[str, Target], str], override: bool 
     tvm_ffi.register_global_func("tilelang_callback_ascend_postproc", f=func, override=override)
 
 
-def register_ascend_postproc_callback(func: Callable | bool = None, override: bool = True):
+def register_ascend_postproc_callback(func: Callable | bool | None = None, override: bool | None = None):
     """Decorator for registering an Ascend-family post-processing callback.
 
     The callback receives the generated AscendC source for an Ascend target.
@@ -46,17 +46,21 @@ def register_ascend_postproc_callback(func: Callable | bool = None, override: bo
 
     Args:
         func: The function to be decorated or a boolean override flag
-        override: Whether to override existing registered function. Defaults to True.
+        override: Whether to override an existing registration. An explicit
+                  boolean overrides the positional flag. If both are omitted,
+                  the default is True.
     """
+    if override is None:
+        override = func if isinstance(func, bool) else True
+
     if callable(func):
         register_ascend_postproc(func, override)
         return func
 
     if func is None or isinstance(func, bool):
-        _override = func if isinstance(func, bool) else override
 
         def _register(fn: Callable[[str, Target], str]):
-            register_ascend_postproc(fn, _override)
+            register_ascend_postproc(fn, override)
             return fn
 
         return _register

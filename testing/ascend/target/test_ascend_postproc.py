@@ -1,9 +1,36 @@
 """The Ascend source hook applies during lowering and is isolated per test."""
 
+from unittest.mock import Mock
+
+import pytest
+
 import tilelang
 import tilelang.ascend.language as T
 import tvm_ffi
 from tilelang.ascend.callback import register_ascend_postproc_callback
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "expected"),
+    [
+        ((), {}, True),
+        ((False,), {}, False),
+        ((), {"override": False}, False),
+        ((False,), {"override": True}, True),
+        ((True,), {"override": False}, False),
+    ],
+    ids=["default", "positional", "keyword", "keyword-true", "keyword-false"],
+)
+def test_postproc_callback_override(monkeypatch, args, kwargs, expected):
+    register = Mock()
+    monkeypatch.setattr(tvm_ffi, "register_global_func", register)
+
+    def postproc(code, target):
+        return code
+
+    decorator = register_ascend_postproc_callback(*args, **kwargs)
+    assert decorator(postproc) is postproc
+    register.assert_called_once_with("tilelang_callback_ascend_postproc", f=postproc, override=expected)
 
 
 def test_postproc_callback():
