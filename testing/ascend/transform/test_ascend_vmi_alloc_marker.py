@@ -1125,9 +1125,10 @@ def test_import_rejects_invalid_carrier_kind_and_allocation_contract():
         _import_raw(invalid_scope)
 
 
-@pytest.mark.parametrize("target", [None, Target("cuda")], ids=["no-target", "non-pto"])
+@pytest.mark.parametrize("target", [None, "ascend"], ids=["no-target", "ascend-c"])
 @pytest.mark.pto
 def test_marker_passes_are_no_ops_without_a_pto_target(target):
+    target = Target(target) if target is not None else None
     slot = _slot()
     body = tirx.SeqStmt([tirx.AllocBuffer(slot), _carrier(slot.data)])
     mod = _bind_module(body, target)
