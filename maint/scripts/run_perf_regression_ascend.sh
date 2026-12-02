@@ -15,7 +15,7 @@
 #   SKIP_BUILD      - Set to 1 to skip the ninja rebuild between checkouts
 #   NINJA_JOBS      - Parallelism for ninja (default: 64)
 
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
@@ -172,6 +172,9 @@ import json, os
 
 old = json.load(open(os.environ["OLD_JSON"]))
 new = json.load(open(os.environ["NEW_JSON"]))
+
+if not old and not new:
+    raise SystemExit("No Ascend performance measurements were collected for either revision.")
 
 
 def fmt(v):
