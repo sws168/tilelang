@@ -17,6 +17,12 @@ from testing.ascend.auto_schedule._task_utils import (
 )
 
 
+def test_materialize_schedule_units_is_exported():
+    namespace = {}
+    exec("from tilelang.ascend.transform import *", namespace)
+    assert namespace["MaterializeScheduleUnits"] is ascend_transform.MaterializeScheduleUnits
+
+
 def _make_guarded_program():
     @T.prim_func
     def main(A: T.Tensor((16,), "float32"), B: T.Tensor((16,), "float32")):

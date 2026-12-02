@@ -352,6 +352,7 @@ __all__ = [
     "LegalizeSimdMerging",
     "MarkScalarDcacheBypass",
     "MaterializeMultiBuffer",
+    "MaterializeScheduleUnits",
     "MergeUBAllocations",
     "NormalizeBufferVersion",
     "NormalizeControlFlowForSchedule",
