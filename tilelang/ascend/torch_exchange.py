@@ -50,9 +50,11 @@ def npu_current_raw_stream():
     try:
         import torch_npu
 
-        return torch_npu._C._npu_getCurrentRawStream(torch.npu.current_device())
+        get_raw_stream = torch_npu._C._npu_getCurrentRawStream
     except (ImportError, AttributeError):
         return torch.npu.current_stream().npu_stream
+
+    return get_raw_stream(torch.npu.current_device())
 
 
 __all__ = [
