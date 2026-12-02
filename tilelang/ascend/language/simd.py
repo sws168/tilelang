@@ -698,27 +698,31 @@ def vaxpy(dst, src, scalar, mask=None, mode="MODE_ZEROING"):
 # the int -- no alias table lives in C++).
 # "intrinsic" is the cross-function alias for the bare hardware SFU.
 _PRECISION_MODES = {
-    # Per-op precision selectors, 3 aliases each:
-    #   "ftz_true"            - cross-function: bare hardware SFU (FTZ_TRUE)
+    # Per-op precision selectors:
+    #   "ftz_true" / "intrinsic" - bare hardware SFU (FTZ_TRUE)
     #   semantic alias        - "exact" (vdiv) / "ftz_false" (unary SFUs)
     #   CANN tier name        - <op>_<N>ulp_ftz_<mode> (kernel_reg_compute_utils.h)
     "vdiv": {
         "ftz_true": "hw",
+        "intrinsic": "hw",
         "exact": "exact",
         "vdiv_0ulp_ftz_true": "exact",
     },
     "vexp": {
         "ftz_true": "hw",
+        "intrinsic": "hw",
         "ftz_false": "ftz_false",
         "vexp_1ulp_ftz_false": "ftz_false",
     },
     "vln": {
         "ftz_true": "hw",
+        "intrinsic": "hw",
         "ftz_false": "ftz_false",
         "vln_1ulp_ftz_false": "ftz_false",
     },
     "vsqrt": {
         "ftz_true": "hw",
+        "intrinsic": "hw",
         "ftz_false": "ftz_false",
         "vsqrt_0ulp_ftz_false": "ftz_false",
     },
@@ -816,7 +820,7 @@ def vdiv(src0, src1, mask=None, mode="MODE_ZEROING", precision=None):
 
     ``precision`` selects the implementation per op:
 
-    - ``'ftz_true'``: bare hardware SFU (flush-to-zero semantics)
+    - ``'ftz_true'`` (alias ``'intrinsic'``): bare hardware SFU (flush-to-zero semantics)
     - ``'exact'`` (alias ``'vdiv_0ulp_ftz_true'``): correctly-rounded fp32
       division (CANN DivAlgo::PRECISION_0ULP_FTZ_TRUE / DivPrecisionImpl)
 

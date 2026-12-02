@@ -190,6 +190,31 @@ def test_ascend_simd_vdiv_precision_override():
     assert fast_default_source.count("simd_inst::vdiv(") == 2
 
 
+def test_ascend_simd_intrinsic_precision_matches_ftz_true():
+    def kernel_source(precision):
+        @T.prim_func
+        def func(A: T.Tensor((64,), "float32"), C: T.Tensor((256,), "float32")):
+            with T.Kernel(1):
+                a_ub = T.alloc_shared((64,), "float32")
+                c_ub = T.alloc_shared((256,), "float32")
+                T.copy(A, a_ub)
+                with T.SimdVF():
+                    mask = T.simd.pset(32)
+                    src = T.simd.vld(a_ub[0])
+                    T.simd.vsts(c_ub[0], T.simd.vdiv(src, src, mask, precision=precision), mask)
+                    T.simd.vsts(c_ub[64], T.simd.vexp(src, mask, precision=precision), mask)
+                    T.simd.vsts(c_ub[128], T.simd.vln(src, mask, precision=precision), mask)
+                    T.simd.vsts(c_ub[192], T.simd.vsqrt(src, mask, precision=precision), mask)
+                T.copy(c_ub, C)
+
+        return lower(func, target="ascend").kernel_source
+
+    source = kernel_source("intrinsic")
+    assert source == kernel_source("ftz_true")
+    for name in ("vdiv", "vexp", "vln", "vsqrt"):
+        assert f"simd_inst::{name}(" in source
+
+
 def test_ascend_simd_sfu_precision_merging():
     """ftz_false in MODE_MERGING selects the precision wrappers."""
 
