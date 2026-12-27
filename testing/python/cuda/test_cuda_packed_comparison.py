@@ -96,6 +96,16 @@ def test_packed_comparison_special_values(dtype, lanes, op, broadcast):
 
 
 @tilelang.testing.requires_cuda
+def test_scalar_fp16_not_equal_with_nan():
+    a = torch.tensor([float("nan"), 1.0, float("nan"), 1.0, 1.0, 0.0, float("inf"), -1.0] * 16, dtype=torch.float16, device="cuda")
+    b = torch.tensor([1.0, float("nan"), float("nan"), 1.0, 2.0, -0.0, float("inf"), 1.0] * 16, dtype=torch.float16, device="cuda")
+
+    kernel = tilelang.compile(_kernel("float16", 1, "ne", False), out_idx=[2], target="cuda")
+    result = kernel(a, b)
+    torch.testing.assert_close(result[0], (a != b).int(), rtol=0, atol=0)
+
+
+@tilelang.testing.requires_cuda
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
 def test_packed_comparison_ptx_and_older_arch_fallback(dtype):
     from tilelang.contrib.nvcc import compile_cuda, default_compile_options, get_nvcc_compiler

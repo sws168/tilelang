@@ -5870,6 +5870,20 @@ void CodeGenTileLangCUDA::VisitExpr_(const SelectNode *op, std::ostream &os) {
   os << r_var;
 }
 
+void CodeGenTileLangCUDA::VisitExpr_(const NENode *op, std::ostream &os) {
+  if (op->dtype.is_scalar() && op->a.dtype().is_float16() &&
+      op->b.dtype().is_float16()) {
+    // CUTLASS half_t::operator!= uses an ordered comparison on device.
+    os << "(!(";
+    PrintExpr(op->a, os);
+    os << " == ";
+    PrintExpr(op->b, os);
+    os << "))";
+    return;
+  }
+  CodeGenTileLangCBase::VisitExpr_(op, os);
+}
+
 void CodeGenTileLangCUDA::VisitExpr_(const NotNode *op, std::ostream &os) {
   if (!op->dtype.is_fixed_length_vector()) {
     CodeGenC::VisitExpr_(op, os);
